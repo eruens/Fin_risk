@@ -68,6 +68,22 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// Dev: this server is API-only at port 3001 — avoid confusing "Cannot GET /" in the browser
+if (process.env.NODE_ENV !== 'production') {
+  app.get('/', (req, res) => {
+    res.type('html').send(`<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Financial Risk Analyzer — API</title></head>
+<body style="font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; line-height: 1.5; color: #1e293b;">
+<h1 style="font-size: 1.25rem;">Financial Risk Analyzer</h1>
+<p>This URL is the <strong>API</strong> in development (<code>localhost:3001</code>). There is no web UI here.</p>
+<p><a href="/api/health">Open <code>/api/health</code></a></p>
+<p>To use the app, start the React dev server and open <a href="http://localhost:3000">http://localhost:3000</a> — e.g. run <code>npm run dev:full</code> from the project root, or <code>cd frontend && npm start</code>.</p>
+</body></html>`);
+  });
+}
+
 // Serve React app for any other routes (in production)
 if (process.env.NODE_ENV === 'production') {
   app.get('*', (req, res) => {

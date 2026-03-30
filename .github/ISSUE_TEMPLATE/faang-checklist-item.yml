@@ -1,0 +1,72 @@
+name: FAANG checklist item
+description: Track work from FAANG_EXECUTION_CHECKLIST.md (corporate / institutional bar).
+title: "[P?] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        After submitting, **add labels** to match your selections: one `priority:P#` and one `area:*`. See **`.github/LABELS.md`** in this repo for the exact label names and filter examples.
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: Maps to `priority:P0` … `priority:P3`
+      options:
+        - P0 — Trust & truthfulness (defendability)
+        - P1 — Corporate core (persona, methodology, AI)
+        - P2 — Depth (UX, reporting, data coverage)
+        - P3 — Enterprise readiness
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Workstream / area
+      description: Maps to `area:*` labels
+      options:
+        - trust-governance
+        - analytics-truthfulness
+        - persona (useCase)
+        - methodology
+        - ai-reliability
+        - ux
+        - reporting
+        - data-coverage
+        - enterprise
+        - quality-gates
+    validations:
+      required: true
+  - type: input
+    id: checklist_ref
+    attributes:
+      label: Checklist reference (optional)
+      description: e.g. "FAANG_EXECUTION_CHECKLIST.md — P0 Trust — disclosure"
+      placeholder: Section or quoted bullet
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What we are building or fixing (1–3 sentences).
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Bullet list; paste from checklist where helpful.
+    validations:
+      required: true
+  - type: dropdown
+    id: milestone_hint
+    attributes:
+      label: Suggested milestone (apply manually)
+      options:
+        - Wave 1 — P0 trust & truth
+        - Wave 2 — P1 corporate core
+        - Wave 3 — P2 product polish
+        - Wave 4 — P3 enterprise
+        - Release gate — Quality
+        - Not sure yet
+    validations:
+      required: true

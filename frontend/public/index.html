@@ -72,21 +72,5 @@
     </div>
     
     <div id="root"></div>
-    
-    <script>
-      // Remove loading screen once React app mounts
-      window.addEventListener('load', function() {
-        setTimeout(function() {
-          const loadingElement = document.getElementById('initial-loading');
-          if (loadingElement) {
-            loadingElement.style.opacity = '0';
-            loadingElement.style.transition = 'opacity 0.5s ease';
-            setTimeout(function() {
-              loadingElement.remove();
-            }, 500);
-          }
-        }, 1000);
-      });
-    </script>
   </body>
 </html>
