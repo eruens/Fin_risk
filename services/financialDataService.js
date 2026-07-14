@@ -1,5 +1,9 @@
 const axios = require('axios');
 const NodeCache = require('node-cache');
+const { allowMockFinancialFallback } = require('../config/environment');
+const premiumFundamentals = require('./dataProviders/premiumFundamentalsProvider');
+const secEdgar = require('./dataProviders/secEdgarProvider');
+const eodhd = require('./dataProviders/eodhdProvider');
 
 // Cache for 5 minutes to avoid excessive API calls
 const cache = new NodeCache({ stdTTL: 300 });
@@ -33,6 +37,39 @@ class FinancialDataService {
         requestsToday: 0
       }
     };
+    this.fmpAvailable = true;
+  }
+
+  isLegacyFmpError(error) {
+    const status = error?.response?.status;
+    const msg = error?.response?.data?.['Error Message'] || '';
+    return status === 403 && typeof msg === 'string' && msg.includes('Legacy Endpoint');
+  }
+
+  markFmpUnavailableIfLegacy(error) {
+    if (this.isLegacyFmpError(error)) {
+      this.fmpAvailable = false;
+      console.warn('FMP legacy endpoint detected. Disabling FMP source for this runtime.');
+      return true;
+    }
+    return false;
+  }
+
+  allowMockFallback() {
+    return allowMockFinancialFallback();
+  }
+
+  /**
+   * EODHD-style global symbols carry an exchange suffix (VOD.LSE, SAP.XETRA,
+   * 7203.TSE). Anything with a non-US suffix is routed to EODHD; plain
+   * tickers and ".US" are treated as US and routed to SEC EDGAR first.
+   */
+  isNonUsSymbol(ticker) {
+    const t = String(ticker || '').toUpperCase();
+    const parts = t.split('.');
+    if (parts.length < 2) return false;
+    const suffix = parts[parts.length - 1];
+    return suffix !== 'US';
   }
 
   /**
@@ -48,15 +85,53 @@ class FinancialDataService {
     const normalizedInput = companyInput.trim().toUpperCase();
     
     try {
-      // 1. Use FMP search API first to find company dynamically
       console.log(`Searching for company: ${companyInput}`);
+
+      // 1. Global symbols with an exchange suffix (VOD.LSE, SAP.XETRA) go
+      //    straight to EODHD.
+      if (this.isNonUsSymbol(normalizedInput) && eodhd.isConfigured()) {
+        const overview = await eodhd.getCompanyOverview(normalizedInput);
+        if (overview) {
+          cache.set(cacheKey, overview);
+          return overview;
+        }
+      }
+
+      // 2. SEC EDGAR filer list (free, license-clean) covers all US-listed
+      //    companies including foreign ADR filers.
+      try {
+        const edgarMatch = await secEdgar.resolveCompany(companyInput);
+        if (edgarMatch) {
+          console.log(`SEC EDGAR resolved: ${companyInput} → ${edgarMatch.ticker} (${edgarMatch.name})`);
+          const overview = await this.getCompanyOverview(edgarMatch.ticker);
+          cache.set(cacheKey, overview);
+          return overview;
+        }
+      } catch (edgarError) {
+        console.warn(`SEC EDGAR resolution failed for ${companyInput}:`, edgarError.message);
+      }
+
+      // 3. FMP search (US + some global)
       const fmpResult = await this.searchCompanyFMP(companyInput);
       if (fmpResult) {
         cache.set(cacheKey, fmpResult);
         return fmpResult;
       }
 
-      // 2. If search fails, try direct ticker lookup (1-4 letters only)
+      // 4. EODHD global name search (60+ exchanges)
+      if (eodhd.isConfigured()) {
+        const globalMatch = await eodhd.searchCompany(companyInput);
+        if (globalMatch) {
+          console.log(`EODHD resolved: ${companyInput} → ${globalMatch.ticker} (${globalMatch.name})`);
+          const overview = await eodhd.getCompanyOverview(globalMatch.ticker);
+          if (overview) {
+            cache.set(cacheKey, overview);
+            return overview;
+          }
+        }
+      }
+
+      // 5. Direct ticker lookup (1-4 letters only)
       if (/^[A-Z]{1,4}$/.test(normalizedInput)) {
         console.log(`Direct ticker lookup: ${normalizedInput}`);
         const directResult = await this.getCompanyOverview(normalizedInput);
@@ -64,8 +139,8 @@ class FinancialDataService {
         return directResult;
       }
   
-      // 3. Fallback to Alpha Vantage search
-      console.log(`FMP search failed, trying Alpha Vantage for: ${companyInput}`);
+      // 6. Fallback to Alpha Vantage search
+      console.log(`Trying Alpha Vantage search for: ${companyInput}`);
       const searchResult = await this.searchCompanyByName(companyInput);
       if (searchResult) {
         cache.set(cacheKey, searchResult);
@@ -83,7 +158,7 @@ class FinancialDataService {
    * Search for company using Financial Modeling Prep API
    */
   async searchCompanyFMP(companyName) {
-    if (!this.dataSources.financialModelingPrep.apiKey) {
+    if (!this.dataSources.financialModelingPrep.apiKey || !this.fmpAvailable) {
       console.warn('Financial Modeling Prep API key not configured');
       return null;
     }
@@ -118,6 +193,7 @@ class FinancialDataService {
 
       return null;
     } catch (error) {
+      this.markFmpUnavailableIfLegacy(error);
       console.error(`FMP search error for ${companyName}:`, error.message);
       return null;
     }
@@ -144,7 +220,25 @@ class FinancialDataService {
 
       const matches = response.data.bestMatches;
       if (matches && matches.length > 0) {
-        const bestMatch = matches[0];
+        const scoredMatches = matches
+          .map((match) => {
+            const symbol = match['1. symbol'] || '';
+            const region = (match['4. region'] || '').toLowerCase();
+            const currency = (match['8. currency'] || '').toUpperCase();
+            const type = (match['3. type'] || '').toLowerCase();
+
+            let score = 0;
+            if (region.includes('united states')) score += 5;
+            if (currency === 'USD') score += 3;
+            if (type.includes('equity')) score += 2;
+            if (/^[A-Z]{1,5}$/.test(symbol)) score += 4;
+            if (symbol.includes('.')) score -= 4;
+
+            return { match, score };
+          })
+          .sort((a, b) => b.score - a.score);
+
+        const bestMatch = scoredMatches[0].match;
         return {
           ticker: bestMatch['1. symbol'],
           name: bestMatch['2. name'],
@@ -169,7 +263,8 @@ class FinancialDataService {
    */
   getBestDataSource() {
     // Priority order: Financial Modeling Prep > Alpha Vantage > Mock Data
-    if (this.dataSources.financialModelingPrep.apiKey && 
+    if (this.fmpAvailable &&
+        this.dataSources.financialModelingPrep.apiKey && 
         this.dataSources.financialModelingPrep.requestsToday < this.dataSources.financialModelingPrep.dailyLimit) {
       return 'financialModelingPrep';
     }
@@ -190,14 +285,23 @@ class FinancialDataService {
     const cached = cache.get(cacheKey);
     if (cached) return cached;
 
-    const dataSource = this.getBestDataSource();
-    
-    if (dataSource === 'mock') {
-      console.log(`No real data sources available for ${ticker} - API keys missing or limits exceeded`);
-      throw new Error(`Financial data unavailable for ${ticker}. API services are not available at the moment.`);
+    // Global symbols → EODHD
+    if (this.isNonUsSymbol(ticker)) {
+      if (!eodhd.isConfigured()) {
+        throw new Error(`Company overview unavailable for ${ticker}. Non-US coverage requires EODHD_API_TOKEN.`);
+      }
+      const overview = await eodhd.getCompanyOverview(ticker);
+      if (!overview) {
+        throw new Error(`No data found for ticker: ${ticker}`);
+      }
+      overview.companyType = this.determineCompanyType(overview.industry, overview.sector, overview.sic);
+      cache.set(cacheKey, overview);
+      return overview;
     }
 
-    // Try Financial Modeling Prep first
+    const dataSource = this.getBestDataSource();
+
+    // Try Financial Modeling Prep first (richest overview)
     if (dataSource === 'financialModelingPrep') {
       try {
         const overview = await this.getCompanyOverviewFromFMP(ticker);
@@ -205,8 +309,29 @@ class FinancialDataService {
         return overview;
       } catch (error) {
         console.error(`Financial Modeling Prep error for ${ticker}:`, error.message);
-        // Fall through to Alpha Vantage
+        // Fall through to SEC EDGAR / Alpha Vantage
       }
+    }
+
+    // SEC EDGAR fallback (free): name + SIC industry; market-derived fields
+    // are supplied later by the price layer.
+    try {
+      const edgarOverview = await secEdgar.getCompanyOverview(ticker);
+      if (edgarOverview) {
+        edgarOverview.companyType = this.determineCompanyType(
+          edgarOverview.industry,
+          edgarOverview.sector,
+          edgarOverview.sic
+        );
+        cache.set(cacheKey, edgarOverview);
+        return edgarOverview;
+      }
+    } catch (error) {
+      console.warn(`SEC EDGAR overview error for ${ticker}:`, error.message);
+    }
+
+    if (!this.dataSources.alphavantage.apiKey) {
+      throw new Error(`Financial data unavailable for ${ticker}. API services are not available at the moment.`);
     }
 
     try {
@@ -318,6 +443,7 @@ class FinancialDataService {
       };
 
     } catch (error) {
+      this.markFmpUnavailableIfLegacy(error);
       console.error(`FMP API error for ${ticker}:`, error.message);
       throw error;
     }
@@ -331,115 +457,262 @@ class FinancialDataService {
     const cached = cache.get(cacheKey);
     if (cached) return cached;
 
-    const dataSource = this.getBestDataSource();
-    
     try {
       let financials;
-      
-      if (dataSource === 'financialModelingPrep') {
-        financials = await this.getFinancialStatementsFromFMP(ticker);
-      } else {
-        // Get income statement, balance sheet, and cash flow from Alpha Vantage or fallback
-        const [incomeStatement, balanceSheet, cashFlow] = await Promise.all([
-          this.getIncomeStatement(ticker),
-          this.getBalanceSheet(ticker),
-          this.getCashFlow(ticker)
-        ]);
+      let sourceLabel;
 
-        financials = {
-          incomeStatement,
-          balanceSheet,
-          cashFlow,
-          timestamp: new Date().toISOString()
-        };
+      if (this.isNonUsSymbol(ticker)) {
+        // Global (non-US) coverage via EODHD
+        if (!eodhd.isConfigured()) {
+          throw new Error(`Financial statements unavailable for ${ticker}. Non-US coverage requires EODHD_API_TOKEN.`);
+        }
+        financials = await eodhd.getFinancialStatements(ticker);
+        sourceLabel = 'eodhd';
+      } else {
+        // SEC filers (US 10-K + foreign 20-F/40-F): EDGAR first (free, public
+        // domain, license-clean), then FMP, then Alpha Vantage.
+        try {
+          financials = await secEdgar.getFinancialStatements(ticker);
+          sourceLabel = financials.sourceLabel || 'secEdgar';
+        } catch (edgarError) {
+          console.warn(`SEC EDGAR statements failed for ${ticker} (${edgarError.message}), trying commercial providers.`);
+          const dataSource = this.getBestDataSource();
+          if (dataSource === 'financialModelingPrep') {
+            try {
+              financials = await this.getFinancialStatementsFromFMP(ticker);
+              sourceLabel = 'financialModelingPrep';
+            } catch (error) {
+              this.markFmpUnavailableIfLegacy(error);
+              console.warn(`FMP financial statements failed for ${ticker}, falling back to Alpha Vantage.`);
+              financials = await this.assembleAlphaVantageFinancials(ticker);
+              sourceLabel = 'alphavantage';
+            }
+          } else {
+            financials = await this.assembleAlphaVantageFinancials(ticker);
+            sourceLabel = 'alphavantage';
+          }
+        }
       }
+
+      // Attach lineage metadata so the UI/PDF can display audit-friendly “as-of” and sources.
+      financials.dataSource = sourceLabel;
+      financials.fiscalPeriodEnd =
+        financials?.balanceSheet?.fiscalDateEnding ||
+        financials?.incomeStatement?.fiscalDateEnding ||
+        financials?.cashFlow?.fiscalDateEnding ||
+        null;
 
       cache.set(cacheKey, financials);
       return financials;
     } catch (error) {
       console.error(`Error fetching financial statements for ${ticker}:`, error.message);
-      throw error;
+
+      try {
+        const premium = await premiumFundamentals.tryFetchFinancialStatements(ticker);
+        if (
+          premium &&
+          premium.incomeStatement &&
+          premium.balanceSheet &&
+          premium.cashFlow
+        ) {
+          const financials = {
+            incomeStatement: premium.incomeStatement,
+            balanceSheet: premium.balanceSheet,
+            cashFlow: premium.cashFlow,
+            timestamp: new Date().toISOString(),
+            dataSource: 'premiumFundamentals',
+            fiscalPeriodEnd:
+              premium.balanceSheet?.fiscalDateEnding ||
+              premium.incomeStatement?.fiscalDateEnding ||
+              premium.cashFlow?.fiscalDateEnding ||
+              null
+          };
+          cache.set(cacheKey, financials);
+          return financials;
+        }
+      } catch (premiumErr) {
+        console.warn(`Premium fundamentals fallback for ${ticker}:`, premiumErr.message);
+      }
+
+      if (!this.allowMockFallback()) {
+        throw new Error(`Financial statements unavailable for ${ticker}. Upstream providers failed and mock fallback is disabled.`);
+      }
+
+      // Development fallback only: keep flow alive with clearly marked mock data.
+      const mockIncome = this.getMockIncomeStatement(ticker);
+      const financials = {
+        incomeStatement: mockIncome,
+        balanceSheet: this.getMockBalanceSheet(ticker),
+        cashFlow: this.getMockCashFlow(ticker),
+        history: this.getMockHistory(ticker),
+        timestamp: new Date().toISOString(),
+        dataSource: 'mock',
+        fiscalPeriodEnd: mockIncome.fiscalDateEnding,
+        fallbackReason: error.message
+      };
+      cache.set(cacheKey, financials);
+      return financials;
     }
   }
 
   /**
-   * Get financial statements from Financial Modeling Prep
+   * Assemble multi-period financials from Alpha Vantage's three statement calls.
+   * Each statement carries a `.series` array (up to 5 annual periods).
+   */
+  async assembleAlphaVantageFinancials(ticker) {
+    const [incomeStatement, balanceSheet, cashFlow] = await Promise.all([
+      this.getIncomeStatement(ticker),
+      this.getBalanceSheet(ticker),
+      this.getCashFlow(ticker)
+    ]);
+
+    const history = this.buildHistory(
+      incomeStatement.series || [incomeStatement],
+      balanceSheet.series || [balanceSheet],
+      cashFlow.series || [cashFlow]
+    );
+
+    // Strip series arrays from the primary snapshots to keep the payload lean.
+    delete incomeStatement.series;
+    delete balanceSheet.series;
+    delete cashFlow.series;
+
+    return {
+      incomeStatement,
+      balanceSheet,
+      cashFlow,
+      history,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  /** Map one FMP annual income-statement entry to the internal shape. */
+  mapFmpIncome(income = {}) {
+    return {
+      fiscalDateEnding: income.date || income.calendarYear,
+      totalRevenue: income.revenue || 0,
+      grossProfit: income.grossProfit || 0,
+      operatingIncome: income.operatingIncome || 0,
+      netIncome: income.netIncome || 0,
+      ebit: income.ebitda ? income.ebitda - (income.depreciationAndAmortization || 0) : income.operatingIncome || 0,
+      ebitda: income.ebitda || 0,
+      incomeBeforeTax: income.incomeBeforeTax || 0,
+      interestExpense: income.interestExpense || 0
+    };
+  }
+
+  /** Map one FMP annual balance-sheet entry to the internal shape. */
+  mapFmpBalance(balance = {}) {
+    return {
+      fiscalDateEnding: balance.date || balance.calendarYear,
+      totalAssets: balance.totalAssets || 0,
+      totalCurrentAssets: balance.totalCurrentAssets || 0,
+      totalCurrentLiabilities: balance.totalCurrentLiabilities || 0,
+      totalLiabilities: balance.totalLiabilities || 0,
+      totalShareholderEquity: balance.totalStockholdersEquity || 0,
+      retainedEarnings: balance.retainedEarnings || 0,
+      workingCapital: (balance.totalCurrentAssets || 0) - (balance.totalCurrentLiabilities || 0),
+      longTermDebt: balance.longTermDebt || 0,
+      shortTermDebt: balance.shortTermDebt || 0,
+      cash: balance.cashAndCashEquivalents || 0,
+      inventory: balance.inventory || 0
+    };
+  }
+
+  /** Map one FMP annual cash-flow entry to the internal shape. */
+  mapFmpCashFlow(cashFlow = {}) {
+    return {
+      fiscalDateEnding: cashFlow.date || cashFlow.calendarYear,
+      operatingCashflow: cashFlow.operatingCashFlow || 0,
+      capitalExpenditures: Math.abs(cashFlow.capitalExpenditure || 0),
+      freeCashFlow: cashFlow.freeCashFlow || 0
+    };
+  }
+
+  /**
+   * Get financial statements from Financial Modeling Prep.
+   * Fetches up to 5 annual periods in the same 3 API calls; the latest period
+   * populates the primary fields and the full series goes into `history`.
    */
   async getFinancialStatementsFromFMP(ticker) {
     try {
-      // Get latest financial statements (we'll take the most recent annual data)
       const [incomeResponse, balanceResponse, cashFlowResponse] = await Promise.all([
         axios.get(`${this.dataSources.financialModelingPrep.baseUrl}/income-statement/${ticker}`, {
           params: { 
             apikey: this.dataSources.financialModelingPrep.apiKey,
-            limit: 1,
+            limit: 5,
             period: 'annual'
           },
-          timeout: 5000
+          timeout: 8000
         }),
         axios.get(`${this.dataSources.financialModelingPrep.baseUrl}/balance-sheet-statement/${ticker}`, {
           params: { 
             apikey: this.dataSources.financialModelingPrep.apiKey,
-            limit: 1,
+            limit: 5,
             period: 'annual'
           },
-          timeout: 5000
+          timeout: 8000
         }),
         axios.get(`${this.dataSources.financialModelingPrep.baseUrl}/cash-flow-statement/${ticker}`, {
           params: { 
             apikey: this.dataSources.financialModelingPrep.apiKey,
-            limit: 1,
+            limit: 5,
             period: 'annual'
           },
-          timeout: 5000
+          timeout: 8000
         })
       ]);
 
       this.dataSources.financialModelingPrep.requestsToday += 3; // 3 API calls made
 
-      const income = incomeResponse.data[0] || {};
-      const balance = balanceResponse.data[0] || {};
-      const cashFlow = cashFlowResponse.data[0] || {};
+      const incomes = (incomeResponse.data || []).map((e) => this.mapFmpIncome(e));
+      const balances = (balanceResponse.data || []).map((e) => this.mapFmpBalance(e));
+      const cashFlows = (cashFlowResponse.data || []).map((e) => this.mapFmpCashFlow(e));
+
+      if (incomes.length === 0 || balances.length === 0) {
+        throw new Error(`No FMP statement data found for ${ticker}`);
+      }
+
+      const history = this.buildHistory(incomes, balances, cashFlows);
 
       return {
-        incomeStatement: {
-          fiscalDateEnding: income.date || income.calendarYear,
-          totalRevenue: income.revenue || 0,
-          grossProfit: income.grossProfit || 0,
-          operatingIncome: income.operatingIncome || 0,
-          netIncome: income.netIncome || 0,
-          ebit: income.ebitda ? income.ebitda - (income.depreciationAndAmortization || 0) : income.operatingIncome || 0,
-          ebitda: income.ebitda || 0,
-          incomeBeforeTax: income.incomeBeforeTax || 0,
-          interestExpense: income.interestExpense || 0
-        },
-        balanceSheet: {
-          fiscalDateEnding: balance.date || balance.calendarYear,
-          totalAssets: balance.totalAssets || 0,
-          totalCurrentAssets: balance.totalCurrentAssets || 0,
-          totalCurrentLiabilities: balance.totalCurrentLiabilities || 0,
-          totalLiabilities: balance.totalLiabilities || 0,
-          totalShareholderEquity: balance.totalStockholdersEquity || 0,
-          retainedEarnings: balance.retainedEarnings || 0,
-          workingCapital: (balance.totalCurrentAssets || 0) - (balance.totalCurrentLiabilities || 0),
-          longTermDebt: balance.longTermDebt || 0,
-          shortTermDebt: balance.shortTermDebt || 0,
-          cash: balance.cashAndCashEquivalents || 0,
-          inventory: balance.inventory || 0
-        },
-        cashFlow: {
-          fiscalDateEnding: cashFlow.date || cashFlow.calendarYear,
-          operatingCashflow: cashFlow.operatingCashFlow || 0,
-          capitalExpenditures: Math.abs(cashFlow.capitalExpenditure || 0),
-          freeCashFlow: cashFlow.freeCashFlow || 0
-        },
+        incomeStatement: incomes[0],
+        balanceSheet: balances[0],
+        cashFlow: cashFlows[0] || {},
+        history,
         timestamp: new Date().toISOString()
       };
 
     } catch (error) {
+      this.markFmpUnavailableIfLegacy(error);
       console.error(`FMP financial statements error for ${ticker}:`, error.message);
       throw error;
     }
+  }
+
+  /**
+   * Align income/balance/cash-flow series into per-period snapshots keyed on
+   * the balance-sheet fiscal date (newest first, max 5). Periods missing a
+   * matching income statement are dropped rather than guessed.
+   */
+  buildHistory(incomes, balances, cashFlows) {
+    const byDate = (arr, date) =>
+      arr.find((e) => e.fiscalDateEnding && date && String(e.fiscalDateEnding).slice(0, 4) === String(date).slice(0, 4));
+
+    return balances
+      .slice(0, 5)
+      .map((balance) => {
+        const income = byDate(incomes, balance.fiscalDateEnding);
+        const cashFlow = byDate(cashFlows, balance.fiscalDateEnding) || {};
+        if (!income) return null;
+        return {
+          fiscalDateEnding: balance.fiscalDateEnding,
+          incomeStatement: income,
+          balanceSheet: balance,
+          cashFlow
+        };
+      })
+      .filter(Boolean);
   }
 
   /**
@@ -462,18 +735,20 @@ class FinancialDataService {
 
       const data = response.data;
       if (data.annualReports && data.annualReports.length > 0) {
-        const latest = data.annualReports[0];
-        return {
-          fiscalDateEnding: latest.fiscalDateEnding,
-          totalRevenue: parseFloat(latest.totalRevenue) || 0,
-          grossProfit: parseFloat(latest.grossProfit) || 0,
-          operatingIncome: parseFloat(latest.operatingIncome) || 0,
-          netIncome: parseFloat(latest.netIncome) || 0,
-          ebit: parseFloat(latest.ebit) || 0,
-          ebitda: parseFloat(latest.ebitda) || 0,
-          incomeBeforeTax: parseFloat(latest.incomeBeforeTax) || 0,
-          interestExpense: parseFloat(latest.interestExpense) || 0
-        };
+        const series = data.annualReports.slice(0, 5).map((report) => ({
+          fiscalDateEnding: report.fiscalDateEnding,
+          totalRevenue: parseFloat(report.totalRevenue) || 0,
+          grossProfit: parseFloat(report.grossProfit) || 0,
+          operatingIncome: parseFloat(report.operatingIncome) || 0,
+          netIncome: parseFloat(report.netIncome) || 0,
+          ebit: parseFloat(report.ebit) || 0,
+          ebitda: parseFloat(report.ebitda) || 0,
+          incomeBeforeTax: parseFloat(report.incomeBeforeTax) || 0,
+          interestExpense: parseFloat(report.interestExpense) || 0
+        }));
+        const latest = series[0];
+        latest.series = series;
+        return latest;
       }
 
       throw new Error(`No income statement data found for ${ticker}`);
@@ -503,21 +778,23 @@ class FinancialDataService {
 
       const data = response.data;
       if (data.annualReports && data.annualReports.length > 0) {
-        const latest = data.annualReports[0];
-        return {
-          fiscalDateEnding: latest.fiscalDateEnding,
-          totalAssets: parseFloat(latest.totalAssets) || 0,
-          totalCurrentAssets: parseFloat(latest.totalCurrentAssets) || 0,
-          totalCurrentLiabilities: parseFloat(latest.totalCurrentLiabilities) || 0,
-          totalLiabilities: parseFloat(latest.totalLiabilities) || 0,
-          totalShareholderEquity: parseFloat(latest.totalShareholderEquity) || 0,
-          retainedEarnings: parseFloat(latest.retainedEarnings) || 0,
-          workingCapital: (parseFloat(latest.totalCurrentAssets) || 0) - (parseFloat(latest.totalCurrentLiabilities) || 0),
-          longTermDebt: parseFloat(latest.longTermDebt) || 0,
-          shortTermDebt: parseFloat(latest.shortTermDebt) || 0,
-          cash: parseFloat(latest.cash) || 0,
-          inventory: parseFloat(latest.inventory) || 0
-        };
+        const series = data.annualReports.slice(0, 5).map((report) => ({
+          fiscalDateEnding: report.fiscalDateEnding,
+          totalAssets: parseFloat(report.totalAssets) || 0,
+          totalCurrentAssets: parseFloat(report.totalCurrentAssets) || 0,
+          totalCurrentLiabilities: parseFloat(report.totalCurrentLiabilities) || 0,
+          totalLiabilities: parseFloat(report.totalLiabilities) || 0,
+          totalShareholderEquity: parseFloat(report.totalShareholderEquity) || 0,
+          retainedEarnings: parseFloat(report.retainedEarnings) || 0,
+          workingCapital: (parseFloat(report.totalCurrentAssets) || 0) - (parseFloat(report.totalCurrentLiabilities) || 0),
+          longTermDebt: parseFloat(report.longTermDebt) || 0,
+          shortTermDebt: parseFloat(report.shortTermDebt) || 0,
+          cash: parseFloat(report.cash) || 0,
+          inventory: parseFloat(report.inventory) || 0
+        }));
+        const latest = series[0];
+        latest.series = series;
+        return latest;
       }
 
       throw new Error(`No balance sheet data found for ${ticker}`);
@@ -547,13 +824,15 @@ class FinancialDataService {
 
       const data = response.data;
       if (data.annualReports && data.annualReports.length > 0) {
-        const latest = data.annualReports[0];
-        return {
-          fiscalDateEnding: latest.fiscalDateEnding,
-          operatingCashflow: parseFloat(latest.operatingCashflow) || 0,
-          capitalExpenditures: parseFloat(latest.capitalExpenditures) || 0,
-          freeCashFlow: (parseFloat(latest.operatingCashflow) || 0) - Math.abs(parseFloat(latest.capitalExpenditures) || 0)
-        };
+        const series = data.annualReports.slice(0, 5).map((report) => ({
+          fiscalDateEnding: report.fiscalDateEnding,
+          operatingCashflow: parseFloat(report.operatingCashflow) || 0,
+          capitalExpenditures: parseFloat(report.capitalExpenditures) || 0,
+          freeCashFlow: (parseFloat(report.operatingCashflow) || 0) - Math.abs(parseFloat(report.capitalExpenditures) || 0)
+        }));
+        const latest = series[0];
+        latest.series = series;
+        return latest;
       }
 
       throw new Error(`No cash flow data found for ${ticker}`);
@@ -571,8 +850,22 @@ class FinancialDataService {
     const cached = cache.get(cacheKey);
     if (cached) return cached;
 
+    const asOf = new Date().toISOString();
+
+    // Global symbols → EODHD (delayed/EOD price; market cap from fundamentals)
+    if (this.isNonUsSymbol(ticker)) {
+      if (eodhd.isConfigured()) {
+        const eodhdPrice = await eodhd.getCurrentPrice(ticker);
+        if (eodhdPrice) {
+          cache.set(cacheKey, eodhdPrice);
+          return eodhdPrice;
+        }
+      }
+      // Fall through to Yahoo, which covers many international symbols too.
+    }
+
     // Try Financial Modeling Prep first (most reliable)
-    if (this.dataSources.financialModelingPrep.apiKey) {
+    if (!this.isNonUsSymbol(ticker) && this.dataSources.financialModelingPrep.apiKey && this.fmpAvailable) {
       try {
         const response = await axios.get(
           `${this.dataSources.financialModelingPrep.baseUrl}/profile/${ticker}`,
@@ -596,13 +889,16 @@ class FinancialDataService {
             averageVolume: profile.volAvg || 0,
             fiftyTwoWeekHigh: parseFloat(profile.range?.split('-')[1] || 0),
             fiftyTwoWeekLow: parseFloat(profile.range?.split('-')[0] || 0),
-            beta: profile.beta || 0
+            beta: profile.beta || 0,
+            marketDataSource: 'financialModelingPrep',
+            asOf
           };
 
           cache.set(cacheKey, priceData);
           return priceData;
         }
       } catch (error) {
+        this.markFmpUnavailableIfLegacy(error);
         console.warn(`Financial Modeling Prep price error for ${ticker}:`, error.message);
       }
     }
@@ -631,7 +927,9 @@ class FinancialDataService {
           volume: price.regularMarketVolume?.raw || 0,
           averageVolume: price.averageVolume?.raw || 0,
           fiftyTwoWeekHigh: summary.fiftyTwoWeekHigh?.raw || 0,
-          fiftyTwoWeekLow: summary.fiftyTwoWeekLow?.raw || 0
+          fiftyTwoWeekLow: summary.fiftyTwoWeekLow?.raw || 0,
+          marketDataSource: 'yahooFinance',
+          asOf
         };
 
         cache.set(cacheKey, priceData);
@@ -662,8 +960,21 @@ class FinancialDataService {
             changePercent: parseFloat(quote['10. change percent'].replace('%', '')) || 0,
             volume: parseFloat(quote['06. volume']) || 0,
             high: parseFloat(quote['03. high']) || 0,
-            low: parseFloat(quote['04. low']) || 0
+            low: parseFloat(quote['04. low']) || 0,
+            marketCap: 0,
+            marketDataSource: 'alphavantage',
+            asOf
           };
+
+          // AV's quote endpoint has no market cap; derive it from EDGAR
+          // shares outstanding so the market-equity Altman variant stays usable.
+          if (!this.isNonUsSymbol(ticker) && priceData.currentPrice > 0) {
+            const shares = await secEdgar.getSharesOutstanding(ticker);
+            if (shares) {
+              priceData.marketCap = Math.round(shares * priceData.currentPrice);
+              priceData.marketCapSource = 'secEdgar sharesOutstanding × price';
+            }
+          }
 
           cache.set(cacheKey, priceData);
           return priceData;
@@ -673,24 +984,60 @@ class FinancialDataService {
       }
     }
 
+    // Last resort for US tickers: EODHD with the .US suffix
+    if (eodhd.isConfigured() && !this.isNonUsSymbol(ticker)) {
+      const eodhdPrice = await eodhd.getCurrentPrice(`${ticker}.US`);
+      if (eodhdPrice) {
+        cache.set(cacheKey, eodhdPrice);
+        return eodhdPrice;
+      }
+    }
+
     // If all APIs fail, throw an error
-    console.error(`Price data unavailable for ${ticker} - all data sources failed`);
-    throw new Error(`Price data unavailable for ${ticker}. Please try again later.`);
+    if (!this.allowMockFallback()) {
+      console.error(`Price data unavailable for ${ticker} - all data sources failed and mock fallback is disabled.`);
+      throw new Error(`Price data unavailable for ${ticker}. Upstream providers failed and mock fallback is disabled.`);
+    }
+
+    console.error(`Price data unavailable for ${ticker} - all data sources failed. Using mock price data (development fallback).`);
+    const mockPrice = this.getMockPriceData(ticker);
+    const priceData = {
+      ...mockPrice,
+      marketDataSource: 'mock',
+      asOf
+    };
+    cache.set(cacheKey, priceData);
+    return priceData;
   }
 
   /**
-   * Determine if company is manufacturing or non-manufacturing for Altman Z-Score
+   * Determine manufacturing vs non-manufacturing for Altman variant selection.
+   *
+   * Prefer SIC when available (SEC): manufacturing broadly maps to SIC 2000–3999
+   * (includes motor vehicles 3711). Fall back to industry/sector keywords.
    */
-  determineCompanyType(industry, sector) {
+  determineCompanyType(industry, sector, sic = null) {
+    const sicNum = sic != null && String(sic).trim() !== '' ? parseInt(String(sic), 10) : NaN;
+    if (Number.isFinite(sicNum)) {
+      // Standard industrial classification: manufacturing = 2000–3999
+      if (sicNum >= 2000 && sicNum <= 3999) return 'manufacturing';
+      // Explicit non-manufacturing bands commonly mis-tagged by keywords
+      if (sicNum >= 6000 && sicNum <= 6799) return 'non-manufacturing'; // finance / insurance / real estate
+      if (sicNum >= 7000 && sicNum <= 8999) return 'non-manufacturing'; // services
+    }
+
     const manufacturingKeywords = [
-      'manufacturing', 'automotive', 'aerospace', 'industrial', 'machinery',
-      'construction', 'materials', 'chemicals', 'steel', 'mining', 'oil',
-      'energy', 'utilities', 'transportation', 'textiles', 'food', 'beverage'
+      'manufacturing', 'manufacturer', 'automotive', 'automobile', 'auto ',
+      'motor vehicle', 'motor vehicles', 'vehicle', 'vehicles', 'car bodies',
+      'aerospace', 'industrial', 'machinery', 'construction', 'materials',
+      'chemicals', 'steel', 'mining', 'oil', 'energy', 'utilities',
+      'transportation', 'textiles', 'food', 'beverage', 'semiconductor',
+      'hardware', 'equipment'
     ];
 
-    const text = `${industry} ${sector}`.toLowerCase();
-    const isManufacturing = manufacturingKeywords.some(keyword => text.includes(keyword));
-    
+    const text = `${industry || ''} ${sector || ''}`.toLowerCase();
+    const isManufacturing = manufacturingKeywords.some((keyword) => text.includes(keyword));
+
     return isManufacturing ? 'manufacturing' : 'non-manufacturing';
   }
 
@@ -736,6 +1083,38 @@ class FinancialDataService {
       capitalExpenditures: 5000000000 * multiplier,
       freeCashFlow: 30000000000 * multiplier
     };
+  }
+
+  /**
+   * Synthetic 4-year history for dev-mode mock data (each earlier year scaled
+   * down ~7%). Only ever served when the mock fallback is allowed, and always
+   * labeled dataSource: 'mock'.
+   */
+  getMockHistory(ticker) {
+    const scaleStatement = (obj, factor, year) => {
+      const scaled = {};
+      for (const [key, value] of Object.entries(obj)) {
+        scaled[key] = typeof value === 'number' ? Math.round(value * factor) : value;
+      }
+      scaled.fiscalDateEnding = `${year}-12-31`;
+      return scaled;
+    };
+
+    const income = this.getMockIncomeStatement(ticker);
+    const balance = this.getMockBalanceSheet(ticker);
+    const cashFlow = this.getMockCashFlow(ticker);
+    const latestYear = parseInt(String(income.fiscalDateEnding).slice(0, 4), 10) || 2023;
+
+    return [0, 1, 2, 3].map((offset) => {
+      const factor = Math.pow(0.93, offset);
+      const year = latestYear - offset;
+      return {
+        fiscalDateEnding: `${year}-12-31`,
+        incomeStatement: scaleStatement(income, factor, year),
+        balanceSheet: scaleStatement(balance, factor, year),
+        cashFlow: scaleStatement(cashFlow, factor, year)
+      };
+    });
   }
 
   getMockCompanyOverview(ticker) {

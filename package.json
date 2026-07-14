@@ -11,6 +11,11 @@
     "build:frontend": "cd frontend && npm run build",
     "install:all": "npm install && cd frontend && npm install",
     "health": "curl -f http://localhost:3001/api/health || exit 1",
+    "test": "npm run test:golden:offline",
+    "test:golden": "node --test tests/golden.offline.test.js tests/golden.live.test.js",
+    "test:golden:offline": "node --test tests/golden.offline.test.js",
+    "test:golden:live": "node --test tests/golden.live.test.js",
+    "smoke:pilot": "node scripts/pilot-smoke-test.js",
     "deploy:vercel": "vercel --prod",
     "clean": "rm -rf node_modules frontend/node_modules frontend/build",
     "reset": "npm run clean && npm run install:all"

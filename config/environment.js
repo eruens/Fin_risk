@@ -2,7 +2,19 @@
  * Environment configuration for Financial Risk Analyzer
  */
 
+/**
+ * Whether synthetic financial/price fallback is allowed when upstream APIs fail.
+ * ALLOW_MOCK_DATA=true|false overrides; otherwise mock is allowed only outside production.
+ */
+function allowMockFinancialFallback() {
+  if (process.env.ALLOW_MOCK_DATA === 'true') return true;
+  if (process.env.ALLOW_MOCK_DATA === 'false') return false;
+  return (process.env.NODE_ENV || 'development') !== 'production';
+}
+
 module.exports = {
+  allowMockFinancialFallback,
+
   // Server configuration
   port: process.env.PORT || 3001,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -33,15 +45,50 @@ module.exports = {
   validateEnvironment: () => {
     const required = [];
     const warnings = [];
-    
+
     if (!process.env.OPENAI_API_KEY) {
       warnings.push('OPENAI_API_KEY not set - AI analysis will use fallback logic');
     }
-    
+
     if (!process.env.ALPHA_VANTAGE_API_KEY) {
-      warnings.push('ALPHA_VANTAGE_API_KEY not set - using mock financial data');
+      warnings.push(
+        'ALPHA_VANTAGE_API_KEY not set - Alpha Vantage path for statements/quotes will be unavailable'
+      );
     }
-    
-    return { required, warnings };
+
+    if (!process.env.FINANCIAL_MODELING_PREP_API_KEY) {
+      warnings.push(
+        'FINANCIAL_MODELING_PREP_API_KEY not set - Financial Modeling Prep will be skipped when selected or unavailable'
+      );
+    }
+
+    const prod = process.env.NODE_ENV === 'production';
+    const mockAllowed = allowMockFinancialFallback();
+
+    if (prod && process.env.ALLOW_MOCK_DATA === 'true') {
+      warnings.push(
+        'ALLOW_MOCK_DATA=true in production: synthetic financial/price data may be used when providers fail'
+      );
+    }
+
+    if (prod && !mockAllowed) {
+      const hasPrimaryFinancial =
+        Boolean(process.env.ALPHA_VANTAGE_API_KEY) ||
+        Boolean(process.env.FINANCIAL_MODELING_PREP_API_KEY);
+      if (!hasPrimaryFinancial) {
+        required.push(
+          'Production with mock fallback disabled requires ALPHA_VANTAGE_API_KEY and/or FINANCIAL_MODELING_PREP_API_KEY'
+        );
+      }
+    }
+
+    return {
+      required,
+      warnings,
+      financialDataPolicy: {
+        allowMockFallback: mockAllowed,
+        nodeEnv: process.env.NODE_ENV || 'development'
+      }
+    };
   }
 };

@@ -35,12 +35,13 @@ router.post('/generate', async (req, res) => {
     const cacheId = reportId || `report_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     analysisCache.set(cacheId, analysisData);
 
-    // Generate PDF
-    const pdfBuffer = await reportGeneratorService.generateAnalysisReport({
+    // Generate PDF (puppeteer returns Uint8Array; wrap as Buffer so Express sends binary, not JSON)
+    const pdfBuffer = Buffer.from(await reportGeneratorService.generateAnalysisReport({
       companies: analysisData.results,
       portfolioSummary: analysisData.portfolioSummary,
-      timestamp: analysisData.timestamp || new Date().toISOString()
-    });
+      timestamp: analysisData.timestamp || new Date().toISOString(),
+      useCase: analysisData.useCase || 'vendor'
+    }));
 
     // Set response headers for PDF download
     res.setHeader('Content-Type', 'application/pdf');
@@ -88,12 +89,13 @@ router.get('/download/:reportId', async (req, res) => {
 
     console.log(`Generating PDF download for report ID: ${reportId}`);
 
-    // Generate PDF
-    const pdfBuffer = await reportGeneratorService.generateAnalysisReport({
+    // Generate PDF (wrap Uint8Array as Buffer for correct binary transfer)
+    const pdfBuffer = Buffer.from(await reportGeneratorService.generateAnalysisReport({
       companies: analysisData.results,
       portfolioSummary: analysisData.portfolioSummary,
-      timestamp: analysisData.timestamp || new Date().toISOString()
-    });
+      timestamp: analysisData.timestamp || new Date().toISOString(),
+      useCase: analysisData.useCase || 'vendor'
+    }));
 
     // Set response headers for PDF download
     res.setHeader('Content-Type', 'application/pdf');
@@ -304,8 +306,8 @@ function generateHTMLPreview(analysisData) {
             <div style="font-size: 24px; font-weight: bold;">${portfolioSummary.totalCompanies}</div>
         </div>
         <div class="metric-card">
-            <div>Average Z-Score</div>
-            <div style="font-size: 24px; font-weight: bold;">${portfolioSummary.averageZScore}</div>
+            <div>Watchlist Names</div>
+            <div style="font-size: 24px; font-weight: bold;">${portfolioSummary.watchlist ? portfolioSummary.watchlist.length : 0}</div>
         </div>
         <div class="metric-card">
             <div>Portfolio Risk</div>
@@ -332,9 +334,9 @@ function generateHTMLPreview(analysisData) {
     <h2>Company Analysis</h2>
     ${companies.map(company => `
         <div class="company-card">
-            <h3>${company.company.name} (${company.company.ticker})</h3>
-            <p><strong>Z-Score:</strong> ${company.analysis.distressScore.altmanZScore} - <span class="risk-${company.analysis.distressScore.riskZone.toLowerCase().replace(' zone', '').replace(' ', '')}">${company.analysis.distressScore.riskZone}</span></p>
-            <p><strong>Recommendation:</strong> ${company.analysis.aiAnalysis.recommendation}</p>
+            <h3>${company.company.name}${company.company.ticker ? ` (${company.company.ticker})` : ' (Private)'}</h3>
+            <p><strong>Z-Score:</strong> ${company.analysis.distressScore.altmanZScore ?? 'N/A'} - <span class="risk-${company.analysis.distressScore.riskZone.toLowerCase().replace(' zone', '').replace(' ', '')}">${company.analysis.distressScore.riskZone}</span></p>
+            <p><strong>Steering:</strong> ${company.analysis.aiAnalysis.steering || company.analysis.aiAnalysis.recommendation || 'N/A'}</p>
             <p><strong>Summary:</strong> ${company.analysis.aiAnalysis.executiveSummary}</p>
         </div>
     `).join('')}

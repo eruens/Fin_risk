@@ -16,48 +16,48 @@ Check items as you complete them (`[ ]` → `[x]`).
 
 ## P0 — Trust, governance, and labeling
 
-- [ ] **Prominent disclosure** in UI and PDF: decision-support only; not legal, tax, accounting, or investment advice; data from third parties; user responsible for confirming figures.
-- [ ] **Default corporate steer** (per `scope.md`): replace or demote **Buy/Hold/Sell/Avoid** with **risk tier + monitor/escalate/diligence** copy; keep allocator-style labels behind an explicit mode flag.
-- [ ] **Data lineage block** on every company result: **fiscal period end** (or “TTM” where used), **as-of** timestamp for market data, **primary data source** (e.g., FMP/AV), **Altman formula variant** (manufacturing vs non-manufacturing).
-- [ ] **“Mixed vintage” warning** when annual statements are paired with same-day market cap / price (explain in one line; optional link to methodology note).
-- [ ] **Separate “deterministic metrics” vs “AI narrative”** in UI/PDF so reviewers know what is calculated vs generated.
-- [ ] **Data quality / confidence** surfaced above the fold when `assessDataQuality` is low or balance sheet does not tie.
+- [x] **Prominent disclosure** in UI and PDF: decision-support only; not legal, tax, accounting, or investment advice; data from third parties; user responsible for confirming figures.
+- [x] **Default corporate steer** (per `scope.md`): replace or demote **Buy/Hold/Sell/Avoid** with **risk tier + monitor/escalate/diligence** copy; keep allocator-style labels behind an explicit mode flag. *(Persona-aware steering; Buy/Hold/Sell only in explicit `investor` mode.)*
+- [x] **Data lineage block** on every company result: **fiscal period end** (or “TTM” where used), **as-of** timestamp for market data, **primary data source** (e.g., FMP/AV), **Altman formula variant** (manufacturing vs non-manufacturing). *(Now includes ownership and data-mode flags.)*
+- [x] **“Mixed vintage” warning** when annual statements are paired with same-day market cap / price (explain in one line; optional link to methodology note).
+- [x] **Separate “deterministic metrics” vs “AI narrative”** in UI/PDF so reviewers know what is calculated vs generated. *(Narrative badges: “AI-generated” vs “Rules-based”; PDF sections labeled Calculated vs Narrative.)*
+- [x] **Data quality / confidence** surfaced above the fold when `assessDataQuality` is low or balance sheet does not tie. *(Balance-sheet tie now uses 2% tolerance; private-input caveats surfaced inline.)*
 
 ---
 
 ## P0 — Product truthfulness (fix misleading analytics)
 
-- [ ] **Portfolio analytics:** Remove or replace **simple average Altman Z** across names that may use **different formulas**; instead show **distribution**, **worst N**, **by-cohort averages**, or **percentile within formula type**.
-- [ ] **Interest coverage:** Replace sentinel **`999`** with **`N/A`** (or “immaterial interest”) when interest expense is zero or missing; footnote the rule.
-- [ ] **Receivables turnover:** Fix key typo (`receivablesTournover`), wire **AR** when available from statements, else show **N/A** not **0**.
-- [ ] **ROI vs ROA:** Either define **ROI** properly (e.g., invested capital) or **rename** to avoid duplicate-of-ROA confusion.
+- [x] **Portfolio analytics:** Remove or replace **simple average Altman Z** across names that may use **different formulas**; instead show **distribution**, **worst N**, **by-cohort averages**, or **percentile within formula type**. *(Cohort median/min/max per formula + worst-5 watchlist; methodology note printed.)*
+- [x] **Interest coverage:** Replace sentinel **`999`** with **`N/A`** (or “immaterial interest”) when interest expense is zero or missing; footnote the rule.
+- [x] **Receivables turnover:** Fix key typo (`receivablesTournover`), wire **AR** when available from statements, else show **N/A** not **0**.
+- [x] **ROI vs ROA:** Either define **ROI** properly (e.g., invested capital) or **rename** to avoid duplicate-of-ROA confusion. *(Now ROIC: EBIT / (equity + debt).)*
 
 ---
 
 ## P1 — Corporate personas (`useCase`)
 
-- [ ] **API + UI:** Accept `useCase`: `vendor` | `subsidiary` | `ma_private` (+ optional metadata: spend tier, geography, entity note).
-- [ ] **Prompt + PDF sections** adjust **headline framing** and **mitigation examples** by `useCase` (supplier continuity vs board summary vs diligence questions).
-- [ ] **AI output schema** includes structured **mitigations**: liquidity, leverage, earnings/ops, **next steps** / owners (functions), aligned with corporate buyer—not only strengths/concerns.
-- [ ] **M&A mode:** Default narrative emphasizes **normalization**, **debt-like items**, **related-party**, and **diligence questions**; suppress trade-style calls unless mode allows.
+- [x] **API + UI:** Accept `useCase`: `vendor` | `subsidiary` | `ma_private` (+ optional metadata: spend tier, geography, entity note). *(Lens selector in UI; `useCase` on both analyze endpoints.)*
+- [x] **Prompt + PDF sections** adjust **headline framing** and **mitigation examples** by `useCase` (supplier continuity vs board summary vs diligence questions).
+- [x] **AI output schema** includes structured **mitigations**: liquidity, leverage, earnings/ops, **next steps** / owners (functions), aligned with corporate buyer—not only strengths/concerns.
+- [x] **M&A mode:** Default narrative emphasizes **normalization**, **debt-like items**, **related-party**, and **diligence questions**; suppress trade-style calls unless mode allows.
 
 ---
 
 ## P1 — Methodology and institutional credibility
 
-- [ ] **Historical trend (multi-period):** At least **3–5 annual** snapshots (or TTM vs prior years) for **key ratios and Z-score**; flag **deterioration vs improvement** explicitly (critical for suppliers and subsidiaries).
-- [ ] **Second distress read:** Implement **Ohlson O-Score** (or agreed alternative) and **surface agreement/disagreement** with Altman in UI + PDF.
-- [ ] **Sector / regime qualifiers:** Short **“when this score is weak”** callouts (e.g., financial institutions, REITs, highly acquisitive names)—even static copy improves trust.
+- [x] **Historical trend (multi-period):** At least **3–5 annual** snapshots (or TTM vs prior years) for **key ratios and Z-score**; flag **deterioration vs improvement** explicitly (critical for suppliers and subsidiaries). *(Up to 5 annual periods from FMP/Alpha Vantage; book-equity Z used consistently across years for comparability; Improving/Stable/Deteriorating banner + per-year table in UI and PDF; private companies can supply prior years to unlock the same. Prior-year data also upgrades Ohlson INTWO/CHIN to the full specification.)*
+- [x] **Second distress read:** Implement **Ohlson O-Score** (or agreed alternative) and **surface agreement/disagreement** with Altman in UI + PDF. *(Single-period adaptation with disclosed caveats; agreement banding drives the conservative composite rating.)*
+- [x] **Sector / regime qualifiers:** Short **“when this score is weak”** callouts (e.g., financial institutions, REITs, highly acquisitive names)—even static copy improves trust. *(In PDF methodology appendix.)*
 - [ ] **Peer / cohort context:** Minimum viable: **industry median or quartile bands** for 3–5 ratios from same data provider; label sample and limitations.
 
 ---
 
 ## P1 — AI reliability (engineering)
 
-- [ ] **Model policy:** Move off deprecated names; pin **production model**; document **temperature** and **max tokens** rationale.
-- [ ] **Structured output:** Enforce **JSON schema** (or tool/function calling) with **retry** on parse failure; retire **regex-only** JSON extraction for production paths.
-- [ ] **Grounding:** Require AI bullets to reference **specific numbers** from payload when making quantitative claims (reduce hallucination risk).
-- [ ] **Fallback path** clearly labeled when OpenAI fails or key missing.
+- [x] **Model policy:** Move off deprecated names; pin **production model**; document **temperature** and **max tokens** rationale. *(`OPENAI_MODEL` env, default gpt-4o; temp 0.2.)*
+- [x] **Structured output:** Enforce **JSON schema** (or tool/function calling) with **retry** on parse failure; retire **regex-only** JSON extraction for production paths. *(`response_format: json_object` + schema validation + one retry + deterministic fallback.)*
+- [x] **Grounding:** Require AI bullets to reference **specific numbers** from payload when making quantitative claims (reduce hallucination risk). *(System-prompt rule; N/A metrics explicitly marked non-inventable.)*
+- [x] **Fallback path** clearly labeled when OpenAI fails or key missing. *(`isAIGenerated: false` + “Rules-based narrative” badge.)*
 
 ---
 
@@ -81,8 +81,8 @@ Check items as you complete them (`[ ]` → `[x]`).
 
 ## P2 — Data coverage (corporate reality)
 
-- [ ] **Uploaded financials path** (CSV/Excel first): map columns to **income / balance / cash flow** for **private suppliers and targets** when ticker coverage is insufficient.
-- [ ] **Explicit “shallow data” mode** when only partial lines exist; restrict AI claims accordingly.
+- [x] **Uploaded financials path** (CSV/Excel first): map columns to **income / balance / cash flow** for **private suppliers and targets** when ticker coverage is insufficient. *(Structured manual-entry form + `POST /api/analysis/analyze-private` with validation; CSV/Excel bulk mapping still open.)*
+- [x] **Explicit “shallow data” mode** when only partial lines exist; restrict AI claims accordingly. *(`limited` data mode with inline caveats; derivations disclosed per field.)*
 
 ---
 

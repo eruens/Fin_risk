@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 
 const PortfolioSummary = ({ summary, totalCompanies }) => {
-  const { riskDistribution, averageZScore, portfolioRisk, recommendations } = summary;
+  const { riskDistribution, portfolioRisk, recommendations, cohortStats, watchlist, methodologyNote } = summary;
 
   const formatPercentage = (value) => {
     return `${Math.round(value)}%`;
@@ -26,12 +26,6 @@ const PortfolioSummary = ({ summary, totalCompanies }) => {
       default:
         return 'text-neutral-600';
     }
-  };
-
-  const getZScoreColor = (score) => {
-    if (score > 2.99) return 'text-safe';
-    if (score >= 1.8) return 'text-grey';
-    return 'text-distress';
   };
 
   return (
@@ -53,9 +47,9 @@ const PortfolioSummary = ({ summary, totalCompanies }) => {
           </div>
           
           <div className="metric-card">
-            <div className="metric-label">Average Z-Score</div>
-            <div className={`metric-value ${getZScoreColor(averageZScore)}`}>
-              {averageZScore}
+            <div className="metric-label">Watchlist</div>
+            <div className={`metric-value ${(watchlist?.length || 0) > 0 ? 'text-grey' : 'text-safe'}`}>
+              {watchlist?.length || 0}
             </div>
           </div>
           
@@ -144,6 +138,79 @@ const PortfolioSummary = ({ summary, totalCompanies }) => {
         </div>
       </div>
 
+      {/* Cohort statistics — Z-Scores are only comparable within the same formula variant */}
+      {cohortStats && cohortStats.length > 0 && (
+        <div className="cohort-section">
+          <h4 className="section-title">
+            <BarChart3 size={20} />
+            Z-Score Statistics by Formula Cohort
+          </h4>
+          <div className="cohort-table-wrapper">
+            <table className="cohort-table">
+              <thead>
+                <tr>
+                  <th>Formula variant</th>
+                  <th>Companies</th>
+                  <th>Median Z</th>
+                  <th>Min</th>
+                  <th>Max</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cohortStats.map((cohort, index) => (
+                  <tr key={index}>
+                    <td>{cohort.formulaLabel}</td>
+                    <td>{cohort.count}</td>
+                    <td className="font-semibold">{cohort.medianZScore}</td>
+                    <td>{cohort.minZScore}</td>
+                    <td>{cohort.maxZScore}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {methodologyNote && (
+            <p className="methodology-note">{methodologyNote}</p>
+          )}
+        </div>
+      )}
+
+      {/* Watchlist — worst names first */}
+      {watchlist && watchlist.length > 0 && (
+        <div className="watchlist-section">
+          <h4 className="section-title">
+            <AlertTriangle size={20} />
+            Watchlist — Priority Review
+          </h4>
+          <div className="cohort-table-wrapper">
+            <table className="cohort-table">
+              <thead>
+                <tr>
+                  <th>Company</th>
+                  <th>Z-Score</th>
+                  <th>Zone</th>
+                  <th>Ohlson P(distress)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {watchlist.map((entry, index) => (
+                  <tr key={index}>
+                    <td>
+                      {entry.name}{entry.ticker ? ` (${entry.ticker})` : ''}
+                    </td>
+                    <td className="font-semibold">{entry.zScore}</td>
+                    <td className={entry.riskZone === 'Distress Zone' ? 'text-distress' : 'text-grey'}>
+                      {entry.riskZone}
+                    </td>
+                    <td>{entry.ohlsonProbability !== null && entry.ohlsonProbability !== undefined ? `${entry.ohlsonProbability}%` : 'N/A'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Portfolio Insights */}
       {recommendations && recommendations.length > 0 && (
         <div className="portfolio-insights">
@@ -181,17 +248,6 @@ const PortfolioSummary = ({ summary, totalCompanies }) => {
                 </div>
                 <p className="insight-text">
                   {riskDistribution.distressZone.count} {riskDistribution.distressZone.count === 1 ? 'company requires' : 'companies require'} immediate attention due to high distress indicators
-                </p>
-              </div>
-            )}
-            
-            {averageZScore > 3.5 && (
-              <div className="insight-card insight-positive">
-                <div className="insight-icon">
-                  <TrendingUp size={16} />
-                </div>
-                <p className="insight-text">
-                  Exceptional portfolio quality with average Z-Score of {averageZScore}
                 </p>
               </div>
             )}
@@ -381,6 +437,45 @@ const PortfolioSummary = ({ summary, totalCompanies }) => {
           background: var(--gradient-danger);
         }
         
+        .cohort-section,
+        .watchlist-section {
+          margin-bottom: var(--space-8);
+        }
+
+        .cohort-table-wrapper {
+          overflow-x: auto;
+        }
+
+        .cohort-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: var(--font-size-sm);
+        }
+
+        .cohort-table th {
+          text-align: left;
+          padding: var(--space-2) var(--space-3);
+          color: var(--color-neutral-600);
+          font-weight: var(--font-weight-semibold);
+          border-bottom: 2px solid var(--color-neutral-200);
+          text-transform: uppercase;
+          font-size: var(--font-size-xs);
+          letter-spacing: 0.025em;
+        }
+
+        .cohort-table td {
+          padding: var(--space-3);
+          border-bottom: 1px solid var(--color-neutral-100);
+          color: var(--color-neutral-800);
+        }
+
+        .methodology-note {
+          margin-top: var(--space-3);
+          font-size: var(--font-size-xs);
+          color: var(--color-neutral-500);
+          font-style: italic;
+        }
+
         .portfolio-insights {
           margin-bottom: 0;
         }

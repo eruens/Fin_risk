@@ -4,7 +4,7 @@ import Header from './components/Header';
 import InputSection from './components/InputSection';
 import AnalysisResults from './components/AnalysisResults';
 import LoadingScreen from './components/LoadingScreen';
-import { analyzeCompanies } from './services/api';
+import { analyzeCompanies, analyzePrivateCompanies } from './services/api';
 import './styles/App.css';
 
 function App() {
@@ -12,15 +12,15 @@ function App() {
   const [analysisResults, setAnalysisResults] = useState(null);
   const [error, setError] = useState(null);
 
-  const handleAnalysis = useCallback(async (companies) => {
+  const handleAnalysis = useCallback(async (companies, useCase = 'vendor') => {
     try {
       setIsAnalyzing(true);
       setError(null);
       setAnalysisResults(null);
 
-      console.log('Starting analysis for companies:', companies);
+      console.log(`Starting analysis (useCase: ${useCase}) for companies:`, companies);
 
-      const results = await analyzeCompanies(companies);
+      const results = await analyzeCompanies(companies, useCase);
       
       if (results.success) {
         setAnalysisResults(results);
@@ -30,6 +30,27 @@ function App() {
       }
     } catch (err) {
       console.error('Analysis error:', err);
+      setError(err.message || 'An error occurred during analysis');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }, []);
+
+  const handlePrivateAnalysis = useCallback(async (privateCompanies, useCase = 'vendor') => {
+    try {
+      setIsAnalyzing(true);
+      setError(null);
+      setAnalysisResults(null);
+
+      const results = await analyzePrivateCompanies(privateCompanies, useCase);
+
+      if (results.success) {
+        setAnalysisResults(results);
+      } else {
+        throw new Error(results.error || 'Analysis failed');
+      }
+    } catch (err) {
+      console.error('Private analysis error:', err);
       setError(err.message || 'An error occurred during analysis');
     } finally {
       setIsAnalyzing(false);
@@ -80,12 +101,13 @@ function App() {
         {!isAnalyzing && !analysisResults && (
           <InputSection 
             onAnalyze={handleAnalysis}
+            onAnalyzePrivate={handlePrivateAnalysis}
             error={error}
           />
         )}
         
         {!isAnalyzing && analysisResults && (
-          <AnalysisResults 
+          <AnalysisResults
             results={analysisResults}
             onNewAnalysis={handleNewAnalysis}
           />
@@ -97,10 +119,10 @@ function App() {
           <div className="footer-content">
             <div className="footer-text">
               <p className="text-sm text-neutral-600">
-                © 2024 Financial Risk Analyzer. Professional analysis powered by AI.
+                © 2026 Financial Risk Analyzer. Counterparty financial risk intelligence.
               </p>
               <p className="text-xs text-neutral-500 mt-2">
-                This analysis is for informational purposes only and should not be considered as investment advice.
+                This analysis is decision-support only and is not legal, tax, accounting, or investment advice.
               </p>
             </div>
             

@@ -5,6 +5,17 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 require('dotenv').config();
 
+const envConfig = require('./config/environment');
+
+function logEnvironmentStatus() {
+  const { required, warnings, financialDataPolicy } = envConfig.validateEnvironment();
+  warnings.forEach((w) => console.warn(`⚠️  ${w}`));
+  required.forEach((r) => console.error(`❌ ${r}`));
+  console.log(
+    `📌 Financial data policy: mock fallback ${financialDataPolicy.allowMockFallback ? 'allowed' : 'disabled'} (NODE_ENV=${financialDataPolicy.nodeEnv})`
+  );
+}
+
 // Import routes
 const analysisRoutes = require('./routes/analysis');
 const companyRoutes = require('./routes/company');
@@ -115,6 +126,9 @@ app.use('/api/*', (req, res) => {
 });
 
 // For Vercel deployment, export the app; for local development, start server
+if (process.env.VERCEL) {
+  logEnvironmentStatus();
+}
 if (process.env.VERCEL || require.main !== module) {
   module.exports = app;
 } else {
@@ -123,15 +137,6 @@ if (process.env.VERCEL || require.main !== module) {
     console.log(`🚀 Financial Risk Analyzer server running on port ${PORT}`);
     console.log(`📊 Environment: ${process.env.NODE_ENV || 'development'}`);
     console.log(`🔗 API: http://localhost:${PORT}/api`);
-    
-    // Check required environment variables
-    const requiredEnvVars = ['OPENAI_API_KEY'];
-    const missingVars = requiredEnvVars.filter(varName => !process.env[varName]);
-    
-    if (missingVars.length > 0) {
-      console.warn(`⚠️  Missing environment variables: ${missingVars.join(', ')}`);
-    } else {
-      console.log('✅ All required environment variables are set');
-    }
+    logEnvironmentStatus();
   });
 }

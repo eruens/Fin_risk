@@ -54,14 +54,16 @@ api.interceptors.response.use(
 );
 
 /**
- * Analyze companies
+ * Analyze public (listed) companies
  * @param {string[]} companies - Array of company names/tickers
+ * @param {string} useCase - 'vendor' | 'subsidiary' | 'ma_private' | 'investor'
  * @returns {Promise<Object>} Analysis results
  */
-export const analyzeCompanies = async (companies) => {
+export const analyzeCompanies = async (companies, useCase = 'vendor') => {
   try {
     const response = await api.post('/analysis/analyze', {
-      companies: companies.map(company => company.trim()).filter(Boolean)
+      companies: companies.map(company => company.trim()).filter(Boolean),
+      useCase
     });
     
     return response.data;
@@ -71,6 +73,30 @@ export const analyzeCompanies = async (companies) => {
       error.response?.data?.error || 
       error.response?.data?.message || 
       'Failed to analyze companies'
+    );
+  }
+};
+
+/**
+ * Analyze private companies from user-supplied financial statements
+ * @param {Object[]} companies - Array of private company submissions
+ * @param {string} useCase - 'vendor' | 'subsidiary' | 'ma_private' | 'investor'
+ * @returns {Promise<Object>} Analysis results
+ */
+export const analyzePrivateCompanies = async (companies, useCase = 'vendor') => {
+  try {
+    const response = await api.post('/analysis/analyze-private', {
+      companies,
+      useCase
+    });
+
+    return response.data;
+  } catch (error) {
+    console.error('Analyze private companies error:', error);
+    throw new Error(
+      error.response?.data?.error ||
+      error.response?.data?.message ||
+      'Failed to analyze private companies'
     );
   }
 };

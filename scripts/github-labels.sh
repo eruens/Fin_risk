@@ -34,6 +34,9 @@ LABELS=(
   'area:data-coverage|db2777|Uploaded financials, shallow-data mode'
   'area:enterprise|4b5563|Audit trail, tenancy/SSO, secrets, monitoring'
   'area:quality-gates|10b981|Committee / persona / failure / regression release tests'
+  'blocked:needs-spec|fef3c7|Requirements unclear — document before build'
+  'blocked:needs-data|fef3c7|Depends on vendor/API or sample files'
+  'good-first-issue|7057ff|Small, scoped, good for new contributors'
 )
 
 upsert_label() {

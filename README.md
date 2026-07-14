@@ -4,7 +4,7 @@
 
 Transform company names into comprehensive financial risk assessments in under 30 seconds. Get sophisticated analysis that would normally take hours of research, including Altman Z-Score bankruptcy prediction, AI insights, and executive-ready reports.
 
-![Financial Risk Analyzer](https://img.shields.io/badge/Status-Production%20Ready-green)
+![Financial Risk Analyzer](https://img.shields.io/badge/Status-Pilot%20Ready-blue)
 ![Version](https://img.shields.io/badge/Version-1.0.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
@@ -16,9 +16,15 @@ Transform company names into comprehensive financial risk assessments in under 3
 - **Executive Summaries**: Ready for boardroom presentations
 
 ### 📊 **Bankruptcy Risk Assessment**
-- **Altman Z-Score**: Automatic calculation with company-type detection
-- **Risk Zones**: Safe Zone, Grey Zone, Distress Zone classification
-- **Formula Selection**: Manufacturing vs Non-Manufacturing automatic detection
+- **Altman Z-Score family**: Z (1968, public manufacturers), Z' (1983, private manufacturers), Z'' (1995, non-manufacturers) — variant auto-selected by ownership + company type
+- **Ohlson O-Score**: Independent second distress model with modeled probability of distress and cross-model agreement check
+- **Risk Zones**: Safe Zone, Grey Zone, Distress Zone with variant-correct thresholds
+- **Public & Private**: Ticker-based analysis for listed companies; validated manual statement entry for private suppliers, subsidiaries, and M&A targets
+
+### 🎯 **Corporate Personas**
+- **Analysis lens**: `vendor` (supplier risk), `subsidiary` (internal grading), `ma_private` (deal triage with diligence questions), `investor` (Buy/Hold/Sell — explicit opt-in only)
+- **Structured mitigations**: Liquidity / leverage / operations levers plus owner-tagged next steps
+- **Data lineage**: Fiscal period, sources, formula variant, and data-quality score on every result
 
 ### 💼 **Professional Reporting**
 - **PDF Generation**: High-quality, downloadable reports
@@ -35,9 +41,16 @@ Transform company names into comprehensive financial risk assessments in under 3
 ### Backend (Node.js + Express)
 - **Express.js**: RESTful API server
 - **OpenAI API**: AI analysis generation
-- **Financial Data APIs**: Alpha Vantage, Yahoo Finance fallbacks
+- **Financial Data — US public companies**: SEC EDGAR XBRL (free, public domain, license-clean) is the primary fundamentals source; FMP and Alpha Vantage act as fallbacks. Prices/market cap from FMP, Yahoo Finance, or EODHD.
+- **Financial Data — global blue-chips with US listings (ADRs)**: also SEC EDGAR, via 20-F/40-F filings (Toyota, SAP, Shell, Sony, …). Statements are served in the reporting currency of the filing (e.g. JPY, EUR) under IFRS, one currency per company across all years; lineage shows `secEdgar20F` + filing form + currency. Market cap is intentionally NOT derived for ADR filers (ADR-unit vs ordinary-share ambiguity) — book-equity Altman variants are used instead.
+- **Financial Data — locally-listed non-US companies**: EODHD (60+ exchanges, 30+ years) via `EODHD_API_TOKEN`; use `CODE.EXCHANGE` symbols such as `VOD.LSE`, `SAP.XETRA`, `7203.TSE`
 - **PDF Generation**: Puppeteer for professional reports
 - **CSV Processing**: Multer + CSV parser for batch uploads
+
+#### Data-source licensing notes (commercial readiness)
+- **SEC EDGAR** data is US-government public domain — no redistribution license is required, which is why it is the default for US fundamentals.
+- **FMP, Alpha Vantage, EODHD** self-serve plans are licensed for personal use only; displaying their data to end users in a commercial product requires a separate commercial/redistribution agreement with the vendor.
+- **Full provider comparison, cost stacks, and phase recommendations:** [API_STACK_STRATEGY.md](API_STACK_STRATEGY.md)
 
 ### Frontend (React)
 - **Modern React**: Hooks-based architecture
@@ -143,7 +156,9 @@ npm start
 ## 🔧 API Endpoints
 
 ### Analysis
-- `POST /api/analysis/analyze` - Analyze companies
+- `POST /api/analysis/analyze` - Analyze public companies (`{ companies: [...], useCase: 'vendor' | 'subsidiary' | 'ma_private' | 'investor' }`)
+- `POST /api/analysis/analyze-private` - Analyze private companies from user-supplied financial statements
+- `GET /api/analysis/private-schema` - Field schema for private-company submissions
 - `POST /api/analysis/upload` - Upload CSV for batch analysis
 
 ### Company Data
@@ -306,7 +321,7 @@ This analysis is for informational purposes only and should not be considered as
 
 - **Altman Z-Score**: Based on Edward Altman's bankruptcy prediction model
 - **OpenAI**: Powering intelligent financial analysis
-- **Financial Data**: Alpha Vantage, Yahoo Finance APIs
+- **Financial Data**: SEC EDGAR, EODHD, Alpha Vantage, Yahoo Finance APIs
 - **Design**: Inspired by premium fintech applications
 
 ---
