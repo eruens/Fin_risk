@@ -41,12 +41,15 @@ LABELS=(
 
 upsert_label() {
   local name="$1" color="$2" desc="$3"
-  if gh label list --json name --jq '.[].name' | grep -Fxq "$name"; then
+  # gh label list paginates at 30 by default — fetch enough to detect existing labels.
+  if gh label list --limit 100 --json name --jq '.[].name' | grep -Fxq "$name"; then
     gh label edit "$name" --color "$color" --description "$desc"
     echo "  updated: $name"
-  else
-    gh label create "$name" --color "$color" --description "$desc"
+  elif gh label create "$name" --color "$color" --description "$desc" 2>/dev/null; then
     echo "  created: $name"
+  else
+    gh label edit "$name" --color "$color" --description "$desc"
+    echo "  updated: $name"
   fi
 }
 

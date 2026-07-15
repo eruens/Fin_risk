@@ -6,7 +6,7 @@
  *   npm run dev   # in another terminal
  *   npm run smoke:pilot
  *
- *   BASE_URL=https://your-app.vercel.app npm run smoke:pilot
+ *   BASE_URL=https://your-app.up.railway.app npm run smoke:pilot
  *
  * Exits 0 when health, analysis, and PDF generation succeed with expected markers.
  */

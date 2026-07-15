@@ -277,28 +277,44 @@ const analysis = await response.json();
 
 ## 🚀 Deployment
 
-### Vercel (Recommended)
-```bash
-# Install Vercel CLI
-npm i -g vercel
+### Railway (recommended)
 
-# Deploy
+Best for **Express + Puppeteer PDF** (persistent process, Chromium in `Dockerfile`).
+
+1. Connect repo at [railway.app](https://railway.app) — uses `Dockerfile` + `railway.toml`
+2. Set env vars: `SEC_EDGAR_USER_AGENT`, `OPENAI_API_KEY`, `ALPHA_VANTAGE_API_KEY`, `ALLOW_MOCK_DATA=false`
+3. Generate a public domain → run `BASE_URL=https://… npm run smoke:pilot`
+
+See [PILOT_READINESS.md](./PILOT_READINESS.md) for the full checklist.
+
+### Vercel (alternative)
+
+Serverless — lighter ops, but PDF/Puppeteer can be constrained on hobby tier.
+
+```bash
+npm i -g vercel
 vercel --prod
 ```
 
-### Docker
-```dockerfile
-# Build and run with Docker
+Uses `vercel.json` and `api/index.js`.
+
+### Docker (local or any host)
+
+```bash
 docker build -t financial-risk-analyzer .
-docker run -p 3001:3001 financial-risk-analyzer
+docker run -p 3001:3001 --env-file .env financial-risk-analyzer
 ```
 
 ### Environment Variables (Production)
+
 ```bash
 NODE_ENV=production
+SEC_EDGAR_USER_AGENT=FinancialHealthAnalyzer you@yourdomain.com
 OPENAI_API_KEY=your_production_key
 ALPHA_VANTAGE_API_KEY=your_production_key
-FRONTEND_URL=https://your-domain.com
+ALLOW_MOCK_DATA=false
+# Optional — only if UI and API are on different hosts:
+# CORS_ORIGIN=https://your-app.up.railway.app
 ```
 
 ## 🤝 Contributing

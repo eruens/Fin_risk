@@ -48,11 +48,9 @@ const limiter = rateLimit({
 });
 app.use('/api/', limiter);
 
-// CORS configuration
+// CORS configuration — set CORS_ORIGIN in production when API and UI are on different hosts.
 app.use(cors({
-  origin: process.env.NODE_ENV === 'production' 
-    ? ['https://your-domain.com'] 
-    : ['http://localhost:3000', 'http://localhost:3001'],
+  origin: envConfig.getCorsOrigins(),
   credentials: true
 }));
 

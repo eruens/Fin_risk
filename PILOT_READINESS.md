@@ -12,7 +12,7 @@ Gate for the first **$10–20K design-partner / paid pilot** sale. Complete Tier
 |---|------|-------|--------|-------|
 | 1 | **Commercial data licensing** | Legal / founder | ☐ | SEC EDGAR fundamentals = public domain ✅. Confirm redistribution terms for **market prices** (Alpha Vantage minimum) and any FMP/EODHD data shown to end users. See [API_STACK_STRATEGY.md](./API_STACK_STRATEGY.md#commercial-licensing-before-charging-customers). |
 | 2 | **Legal review (ToS + disclaimer)** | Legal | ☐ | UI + PDF already carry decision-support language. Get one-page counsel review before customer contract. |
-| 3 | **Production smoke test** | Engineering | ☐ | Run `npm run smoke:pilot` against deployed URL. Confirms analyze + PDF on Vercel (Puppeteer + 30s limit). |
+| 3 | **Production smoke test** | Engineering | ☐ | Run `npm run smoke:pilot` against deployed URL. Confirms analyze + PDF (Puppeteer). **Railway recommended**; Vercel also supported. |
 | 4 | **CI golden gate** | Engineering | ☑ | `.github/workflows/ci.yml` — offline golden on every PR; live EDGAR pins on `main` push. Add repo secret `SEC_EDGAR_USER_AGENT`. |
 
 ### Tier 1 commands
@@ -28,7 +28,37 @@ npm run test:golden
 npm run dev          # terminal 1
 npm run smoke:pilot  # terminal 2
 
-# Production URL
+# Production URL (Railway, Vercel, or any host)
+BASE_URL=https://your-app.up.railway.app npm run smoke:pilot
+```
+
+### Deploy to Railway (recommended)
+
+Railway runs a persistent Node process — better fit for Puppeteer PDF generation than serverless.
+
+1. [railway.app](https://railway.app) → **New Project** → **Deploy from GitHub** → select `Fin_risk`
+2. Railway detects `Dockerfile` + `railway.toml` (Chromium included for PDFs)
+3. **Variables** (Settings → Variables):
+
+| Variable | Value |
+|----------|--------|
+| `NODE_ENV` | `production` |
+| `SEC_EDGAR_USER_AGENT` | `FinancialHealthAnalyzer you@yourdomain.com` |
+| `OPENAI_API_KEY` | your key |
+| `ALPHA_VANTAGE_API_KEY` | your key |
+| `ALLOW_MOCK_DATA` | `false` |
+
+`CORS_ORIGIN` is optional when API + React share one Railway URL (same-origin monolith).
+
+4. **Settings → Networking → Generate domain**
+5. Smoke test: `BASE_URL=https://<your-domain>.up.railway.app npm run smoke:pilot`
+
+### Deploy to Vercel (alternative)
+
+Uses `vercel.json` + serverless `api/index.js`. PDF generation can hit 30s/size limits on hobby plans.
+
+```bash
+npm i -g vercel && vercel --prod
 BASE_URL=https://your-app.vercel.app npm run smoke:pilot
 ```
 

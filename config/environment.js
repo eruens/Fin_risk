@@ -12,8 +12,30 @@ function allowMockFinancialFallback() {
   return (process.env.NODE_ENV || 'development') !== 'production';
 }
 
+function parseOriginList(raw) {
+  return String(raw || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * CORS allowlist. In production with no CORS_ORIGIN, returns true so same-origin
+ * monolith deploys (Railway/Vercel serving API + React from one host) work without extra config.
+ */
+function getCorsOrigins() {
+  const isProd = (process.env.NODE_ENV || 'development') === 'production';
+  if (!isProd) {
+    return ['http://localhost:3000', 'http://localhost:3001'];
+  }
+  const origins = parseOriginList(process.env.CORS_ORIGIN || process.env.FRONTEND_URL);
+  if (origins.length === 0) return true;
+  return origins.length === 1 ? origins[0] : origins;
+}
+
 module.exports = {
   allowMockFinancialFallback,
+  getCorsOrigins,
 
   // Server configuration
   port: process.env.PORT || 3001,

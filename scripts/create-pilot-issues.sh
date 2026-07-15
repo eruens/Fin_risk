@@ -93,11 +93,14 @@ create_issue \
   "priority:P0,area:quality-gates" \
   "$(cat <<'EOF'
 ## Summary
-Verify the deployed app completes analysis and PDF generation in production (Puppeteer on Vercel, 30s function limit).
+Verify the deployed app completes analysis and PDF generation in production.
+
+**Railway (recommended):** persistent Node + Chromium via repo `Dockerfile`.  
+**Vercel (alternative):** serverless; PDF may hit time/size limits.
 
 ## How to run
 ```bash
-BASE_URL=https://your-app.vercel.app npm run smoke:pilot
+BASE_URL=https://your-app.up.railway.app npm run smoke:pilot
 ```
 
 Checks: health, AAPL+TM analyze, Toyota book-equity label, PDF bytes, section markers, no SVG chart.
