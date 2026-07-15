@@ -1,0 +1,7 @@
+#!/bin/sh
+# Remove tool/vendor co-author trailers from commit messages.
+# Enable: git config core.hooksPath scripts/git-hooks
+if [ -f "$1" ]; then
+  tmp="${1}.tmp"
+  sed '/^Co-authored-by:/d; /^Made-with:/d' "$1" > "$tmp" && mv "$tmp" "$1"
+fi

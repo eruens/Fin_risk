@@ -67,6 +67,7 @@ module.exports = {
   validateEnvironment: () => {
     const required = [];
     const warnings = [];
+    const prod = process.env.NODE_ENV === 'production';
 
     if (!process.env.OPENAI_API_KEY) {
       warnings.push('OPENAI_API_KEY not set - AI analysis will use fallback logic');
@@ -84,22 +85,35 @@ module.exports = {
       );
     }
 
-    const prod = process.env.NODE_ENV === 'production';
-    const mockAllowed = allowMockFinancialFallback();
-
     if (prod && process.env.ALLOW_MOCK_DATA === 'true') {
       warnings.push(
         'ALLOW_MOCK_DATA=true in production: synthetic financial/price data may be used when providers fail'
       );
     }
 
+    const mockAllowed = allowMockFinancialFallback();
+    const hasEdgar =
+      Boolean(process.env.SEC_EDGAR_USER_AGENT) &&
+      !String(process.env.SEC_EDGAR_USER_AGENT).includes('yourdomain.com');
+
+    if (prod && !hasEdgar) {
+      required.push(
+        'SEC_EDGAR_USER_AGENT must be set in production (format: "AppName contact@email") — primary US fundamentals source'
+      );
+    }
+
     if (prod && !mockAllowed) {
-      const hasPrimaryFinancial =
+      const hasPaidFallback =
         Boolean(process.env.ALPHA_VANTAGE_API_KEY) ||
-        Boolean(process.env.FINANCIAL_MODELING_PREP_API_KEY);
-      if (!hasPrimaryFinancial) {
+        Boolean(process.env.FINANCIAL_MODELING_PREP_API_KEY) ||
+        Boolean(process.env.EODHD_API_TOKEN);
+      if (!hasEdgar && !hasPaidFallback) {
         required.push(
-          'Production with mock fallback disabled requires ALPHA_VANTAGE_API_KEY and/or FINANCIAL_MODELING_PREP_API_KEY'
+          'Production with mock fallback disabled requires SEC_EDGAR_USER_AGENT and/or a fallback data key (ALPHA_VANTAGE_API_KEY, FINANCIAL_MODELING_PREP_API_KEY, EODHD_API_TOKEN)'
+        );
+      } else if (hasEdgar && !hasPaidFallback) {
+        warnings.push(
+          'No market-data API key set — US fundamentals use SEC EDGAR; stock prices/market cap may be limited without ALPHA_VANTAGE_API_KEY or FMP'
         );
       }
     }
